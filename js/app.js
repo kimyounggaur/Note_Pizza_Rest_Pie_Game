@@ -747,7 +747,7 @@ function noteMark(note, size = 70) {
   }
   return `<svg class="note-mark" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">${inner}</svg>`;
 }
-function sliceSvg(noteId, a0 = 0, a1 = 360, size = 100, withMark = true) {
+function vectorSliceSvg(noteId, a0 = 0, a1 = 360, size = 100, withMark = true) {
   const n = NOTES[noteId],
     uid = `slice-${++Game.uid}`,
     r = 43,
@@ -759,6 +759,29 @@ function sliceSvg(noteId, a0 = 0, a1 = 360, size = 100, withMark = true) {
     imageX = n.kind === "note" ? 0 : -100;
   return `<svg class="slice" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><defs><pattern id="${uid}-food" patternUnits="userSpaceOnUse" width="100" height="100"><image href="assets/drybrush/food-props.webp" x="${imageX}" y="0" width="400" height="300"/></pattern></defs><circle cx="50" cy="50" r="47" fill="#F7D99B" stroke="${COLORS.brown}" stroke-width="3"/><path d="${path}" fill="${fill}"/><path d="${path}" fill="url(#${uid}-food)" opacity=".88"/><path d="${path}" fill="${fill}" fill-opacity=".15" stroke="${rim}" stroke-width="2.5"/>${withMark ? `<circle cx="50" cy="50" r="21" fill="#FFF8E7" fill-opacity=".91"/><g transform="translate(25 25) scale(.5)">${noteMark(noteId, 100).replace(/<svg[^>]*>|<\/svg>/g, "")}</g>` : ""}</svg>`;
 }
+const FOOD_ASSETS = Object.freeze({
+  whole: "pizza_whole", dottedHalf: "pizza_dotted_half", half: "pizza_half",
+  quarter: "pizza_quarter", eighth: "pizza_eighth", sixteenth: "pizza_sixteenth",
+  wholeRest: "pie_whole", dottedHalfRest: "pie_dotted_half", halfRest: "pie_half",
+  quarterRest: "pie_quarter", eighthRest: "pie_eighth", sixteenthRest: "pie_sixteenth",
+});
+function assetImage(slug, className = "", alt = "") {
+  return `<img class="asset-img ${className}" src="assets/remaster-3d/images/${slug}.webp" alt="${esc(alt)}" decoding="async" draggable="false">`;
+}
+function assetIcon(slug) {
+  return assetImage(slug, "asset-icon");
+}
+function sliceSvg(noteId, a0 = 0, a1 = 360, size = 100, withMark = true) {
+  if (!NOTES[noteId]) return "";
+  return `<span class="asset-visual food-visual" style="width:${size}px;height:${size}px">${assetImage(FOOD_ASSETS[noteId], "piece-render")}<span class="asset-fallback">${vectorSliceSvg(noteId, a0, a1, size, withMark)}</span></span>`;
+}
+// Keep a readable visual if a downloaded illustration cannot be displayed.
+document.addEventListener("error", (event) => {
+  const image = event.target;
+  if (!image?.classList?.contains("asset-img")) return;
+  image.hidden = true;
+  image.closest(".asset-visual")?.classList.add("is-missing");
+}, true);
 function modeArt(mode) {
   const id =
     mode === "pizza" ? "quarter" : mode === "pie" ? "quarterRest" : "quarter";
@@ -769,7 +792,7 @@ function modeArt(mode) {
 function customerSvg(id) {
   const c = CHARACTERS[id] || CHARACTERS.beat;
   const key = Object.hasOwn(CHARACTERS, id) ? id : "beat";
-  return `<span class="customer-portrait customer-${key}" role="img" aria-label="${esc(c.name)}"></span>`;
+  return `<span class="customer-portrait customer-${key} asset-visual" role="img" aria-label="${esc(c.name)}">${assetImage(key, "character-render")}<span class="asset-fallback character-fallback" aria-hidden="true">${c.emoji}</span></span>`;
 }
 
 // [S4] STATE — localStorage 저장·복원과 화면 상태
@@ -1449,9 +1472,21 @@ function hush(beats) {
 
 // [S6] UI — 화면 렌더링
 function coinBadge() {
-  return `<div class="coin-badge"><span class="coin">●</span>${Game.save.coins}</div>`;
+  return `<div class="coin-badge">${assetIcon("reward_coin")}${Game.save.coins}</div>`;
 }
 let lastOrderAnnouncement = "";
+let artModuleRequested = false;
+function syncPlateArt() {
+  if (window.RhythmOven3D) {
+    window.RhythmOven3D.sync({
+      screen: Game.state.screen, mode: currentMode(), plates: Game.state.plates,
+    });
+  } else if (Game.state.screen === SCREEN.KITCHEN && !artModuleRequested) {
+    artModuleRequested = true;
+    // The normal SVG plate is already usable while the 3D module downloads.
+    import("./remaster-3d.js").catch(() => {});
+  }
+}
 function render() {
   const focused = document.activeElement?.closest?.("[data-action]");
   const focusAction = focused?.dataset.action,
@@ -1488,6 +1523,7 @@ function render() {
   soundButton.setAttribute("aria-label", soundOn ? "소리 끄기" : "소리 켜기");
   soundButton.setAttribute("aria-pressed", String(soundOn));
   updateScale();
+  syncPlateArt();
   if (Game.state.screen === SCREEN.KITCHEN && Game.state.currentOrder) {
     const p = domain.progress(Game.state.currentOrder, Game.state.plates);
     const summary =
@@ -1526,7 +1562,7 @@ function renderMain() {
         (star, i) => !star && isStageUnlocked(latest, i + 1),
       ) + 1 || 10
     : null;
-  return `<div class="main-screen screen active"><div class="main-header"><div class="logo-mini"></div><h1>리듬 오븐</h1><p>주문대로 조각을 담아 리듬 요리를 완성해요</p></div><div class="home-choices">${savedSession ? `<button class="home-choice continue-choice" data-action="resume-session"><strong>하던 요리 이어하기</strong><small>${MODES[savedSession.mode].name} ${savedSession.stage}단계 · 손님 ${savedSession.orderIndex + 1} · ${new Date(savedSession.savedAt).toLocaleString("ko-KR")}</small></button>` : latest ? `<button class="home-choice continue-choice" data-action="next-stage-start" data-mode="${latest}" data-stage="${nextStage}"><strong>다음 단계 시작</strong><small>${MODES[latest].name} ${nextStage}단계</small></button>` : ""}<button class="home-choice practice-choice" data-action="practice-start"><span>🍕</span><strong>연습하기</strong><small>시간 걱정 없이 하나씩 배워요</small></button><button class="home-choice challenge-choice" data-action="go-mode"><span>⭐</span><strong>도전하기</strong><small>주문을 맞추고 별을 모아요</small></button></div><div class="home-utilities"><button data-action="go-codex">📖 음표 도감</button><button data-action="open-settings">⚙ 설정</button><button data-action="tutorial-replay">처음 배우기</button><button data-action="go-rush">⚡ 러시</button></div><div class="main-footer"><div class="coin-badge">💰 ${Game.save.coins}</div><div class="version">안단테 음악 마을의 박자 주방</div></div></div>`;
+  return `<div class="main-screen screen active"><section class="remaster-hero"><div class="hero-copy"><p class="hero-kicker">음표 피자 &amp; 쉼표 파이</p><h1>리듬 오븐</h1><p>주문을 읽고, 조각을 담고,<br>나만의 리듬 요리를 완성해요.</p></div><div class="hero-scene" aria-label="리듬 오븐 주방과 다섯 친구">${assetImage("hearth_oven", "hero-oven", "장작 화덕")}${assetImage("prep_counter", "hero-counter", "조리대")}${assetImage("kitchen_timer", "hero-timer", "주방 타이머")}<div class="hero-cast">${Object.keys(CHARACTERS).map((id) => assetImage(id, "character-render", CHARACTERS[id].name)).join("")}</div></div></section><div class="home-choices">${savedSession ? `<button class="home-choice continue-choice" data-action="resume-session"><strong>하던 요리 이어하기</strong><small>${MODES[savedSession.mode].name} ${savedSession.stage}단계 · 손님 ${savedSession.orderIndex + 1} · ${new Date(savedSession.savedAt).toLocaleString("ko-KR")}</small></button>` : latest ? `<button class="home-choice continue-choice" data-action="next-stage-start" data-mode="${latest}" data-stage="${nextStage}"><strong>다음 단계 시작</strong><small>${MODES[latest].name} ${nextStage}단계</small></button>` : ""}<button class="home-choice practice-choice" data-action="practice-start"><span>${assetIcon("pizza_quarter")}</span><strong>연습하기</strong><small>시간 걱정 없이 하나씩 배워요</small></button><button class="home-choice challenge-choice" data-action="go-mode"><span>${assetIcon("clear_star")}</span><strong>도전하기</strong><small>주문을 맞추고 별을 모아요</small></button></div><div class="home-utilities"><button data-action="go-codex">📖 음표 도감</button><button data-action="open-settings">⚙ 설정</button><button data-action="tutorial-replay">처음 배우기</button><button data-action="go-rush">⚡ 러시</button></div><div class="main-footer">${coinBadge()}<div class="version">안단테 음악 마을의 박자 주방</div></div></div>`;
 }
 function renderMode() {
   return renderStage();
@@ -1566,7 +1602,7 @@ function renderKitchen() {
     (st.activity === "practice" ? progress.exactMatch : progress.quantityReady);
   const missing = progress?.items.find((x) => x.remaining > 0);
   const unexpected = progress?.unexpected || [];
-  return `<div class="kitchen-screen screen active ${Game.save.settings.lefty ? "lefty" : ""}"><div class="kitchen-hud"><button class="icon-btn" data-action="pause" aria-label="일시정지">Ⅱ</button><div class="hud-center">${st.rush ? `러시 · 주문 ${st.orderIndex + 1}` : `${st.activity === "practice" ? "연습" : "도전"} · 손님 ${Math.min(st.orderIndex + 1, cfg.orders)}/${cfg.orders}`}<strong>${st.activity === "practice" ? "시간 제한 없음" : st.rush ? `콤보 ×${Math.max(1, st.combo)}` : `${st.score}점`}</strong></div><div class="coin-badge hud-coin">💰 ${Game.save.coins}</div></div><div class="customer-ticket"><div class="customer-box">${customerSvg(order?.customerId || "beat")}<div class="customer-name">${esc(c.name)}</div></div><button class="ticket ${st.memoryVisible ? "is-memory" : ""}" data-action="ticket-preview"><div class="ticket-top"><div class="ticket-title">${esc(order ? `${c.name}의 주문` : "주문 준비 중")}</div><span>♪</span></div><div class="ticket-items">${progress ? progress.items.map((x) => `<span class="item-chip ${NOTES[x.noteId].kind}">${noteMark(x.noteId, 32)} ${esc(NOTES[x.noteId].name)} · ${NOTES[x.noteId].beats}박 · ${x.placed}/${x.required}개 ${x.excess ? `· ${x.excess}개 많아요` : x.complete ? "✓ 완료" : ""}</span>`).join("") + unexpected.map((x) => `<span class="item-chip">주문에 없는 ${esc(NOTES[x.noteId].name)} ${x.placed}개</span>`).join("") : ""}</div>${st.activity === "practice" ? '<div class="practice-time">시간 제한 없음</div>' : '<div class="ticket-time"><div class="time-track"><div id="time-fill" class="time-fill"></div></div><span id="time-number" class="time-number">--</span></div>'}${st.memoryVisible ? '<div class="memory-note">5초 기억 주문</div>' : ""}</button></div><div class="kitchen-worktop"></div>${st.tutorialStep != null ? `<div class="tutorial-guide" role="status"><strong>${["4분음표를 눌러 보세요", "한 번 더 담아 2개를 만들어 보세요", "주문이 완성됐어요. 서빙해 보세요"][st.tutorialStep]}</strong><button data-action="tutorial-skip">건너뛰기</button><button data-action="tutorial-leave">나가기</button></div>` : ""}<div class="plate-area"><div class="plate-stack">${st.plates
+  return `<div class="kitchen-screen screen active ${Game.save.settings.lefty ? "lefty" : ""}"><div class="kitchen-hud"><button class="icon-btn" data-action="pause" aria-label="일시정지">Ⅱ</button><div class="hud-center">${st.rush ? `러시 · 주문 ${st.orderIndex + 1}` : `${st.activity === "practice" ? "연습" : "도전"} · 손님 ${Math.min(st.orderIndex + 1, cfg.orders)}/${cfg.orders}`}<strong>${st.activity === "practice" ? "시간 제한 없음" : st.rush ? `콤보 ×${Math.max(1, st.combo)}` : `${st.score}점`}</strong></div><div class="coin-badge hud-coin">${assetIcon("reward_coin")} ${Game.save.coins}</div></div><div class="customer-ticket"><div class="customer-box">${customerSvg(order?.customerId || "beat")}<div class="customer-name">${esc(c.name)}</div></div><button class="ticket ${st.memoryVisible ? "is-memory" : ""}" data-action="ticket-preview"><div class="ticket-top"><div class="ticket-title">${assetIcon("order_ticket")}${esc(order ? `${c.name}의 주문` : "주문 준비 중")}</div><span>♪</span></div><div class="ticket-items">${progress ? progress.items.map((x) => `<span class="item-chip ${NOTES[x.noteId].kind}">${noteMark(x.noteId, 32)} ${esc(NOTES[x.noteId].name)} · ${NOTES[x.noteId].beats}박 · ${x.placed}/${x.required}개 ${x.excess ? `· ${x.excess}개 많아요` : x.complete ? "✓ 완료" : ""}</span>`).join("") + unexpected.map((x) => `<span class="item-chip">주문에 없는 ${esc(NOTES[x.noteId].name)} ${x.placed}개</span>`).join("") : ""}</div>${st.activity === "practice" ? '<div class="practice-time">시간 제한 없음</div>' : '<div class="ticket-time"><div class="time-track"><div id="time-fill" class="time-fill"></div></div><span id="time-number" class="time-number">--</span></div>'}${st.memoryVisible ? '<div class="memory-note">5초 기억 주문</div>' : ""}</button></div><div class="kitchen-worktop" aria-hidden="true"></div>${st.tutorialStep != null ? `<div class="tutorial-guide" role="status"><strong>${["4분음표를 눌러 보세요", "한 번 더 담아 2개를 만들어 보세요", "주문이 완성됐어요. 서빙해 보세요"][st.tutorialStep]}</strong><button data-action="tutorial-skip">건너뛰기</button><button data-action="tutorial-leave">나가기</button></div>` : ""}<div class="plate-area"><div class="plate-stack">${st.plates
     .slice(0, -1)
     .map(
       (p) =>
@@ -1587,14 +1623,14 @@ function renderKitchen() {
     })
     .join(
       "",
-    )}</div><div class="gauge-label">현재 접시 ${active.ticks / 4}/4박</div><div class="gauge-tick">주문 전체 ${(st.servedTicks / 4).toFixed(st.servedTicks % 4 ? 2 : 0)} / ${order ? order.beats : "4"}박</div></div>${ready ? "" : '<div class="serve-hint">' + (st.activity === "practice" && missing ? `${NOTES[missing.noteId].name}를 ${missing.remaining}개 더 담아 보세요` : order && st.servedTicks ? `남은 박자 ${(order.totalTicks - st.servedTicks) / 4}` : "조각을 눌러 담거나 끌어와요") + "</div>"}</div><div class="tray"><div class="tray-inner">${cfg.allowed
+    )}</div><div class="gauge-label">현재 접시 ${active.ticks / 4}/4박</div><div class="gauge-tick">주문 전체 ${(st.servedTicks / 4).toFixed(st.servedTicks % 4 ? 2 : 0)} / ${order ? order.beats : "4"}박</div></div>${ready ? "" : '<div class="serve-hint">' + (st.activity === "practice" && missing ? `${NOTES[missing.noteId].name}를 ${missing.remaining}개 더 담아 보세요` : order && st.servedTicks ? `남은 박자 ${(order.totalTicks - st.servedTicks) / 4}` : "조각을 눌러 담거나 끌어와요") + "</div>"}</div><div class="tray"><div class="tray-heading">${assetIcon("serving_tray")}<strong>재료 고르기</strong></div><div class="tray-inner">${cfg.allowed
     .map((id) => {
       const nn = NOTES[id];
       return `<div class="piece-card"><button class="piece-btn ${st.hintId === id ? "hinting" : st.tutorialStep != null && st.tutorialStep < 2 && id === "quarter" ? "is-tutorial-target" : ""}" data-action="add-piece" data-note="${id}" aria-label="${nn.name} ${nn.beats}박 담기"><div class="piece-art">${sliceSvg(id, 0, nn.beats * 90, 96, true)}</div><div class="piece-label">${nn.name}<span class="piece-sub">${Game.save.settings.showBeats ? `${nn.beats}박 · ${nn.frac}` : "조각"}</span></div></button><button class="listen-piece" data-action="listen-piece" data-note="${id}" aria-label="${nn.name} 소리 듣기">🔊 듣기</button></div>`;
     })
     .join(
       "",
-    )}</div></div><div class="action-bar"><button class="btn btn-yellow undo-btn" data-action="undo">↶ 되돌리기</button><button class="btn btn-cream hint-btn" data-action="hint" aria-label="${st.activity !== "practice" && st.stage > 3 ? "힌트 · 5코인" : "힌트 · 무료"}">💡 ${st.activity !== "practice" && st.stage > 3 ? "힌트 · 5코인" : "힌트 · 무료"}</button><button class="btn btn-red serve-btn ${st.tutorialStep === 2 ? "is-tutorial-target" : ""} ${ready ? "ready" : ""}" data-action="serve" ${ready ? "" : "disabled"}>${st.activity === "practice" ? "완성! 서빙하기" : "주문 확인하기"}</button></div></div>`;
+    )}</div></div><div class="action-bar"><button class="btn btn-yellow undo-btn" data-action="undo">${assetIcon("undo_arrow")} 되돌리기</button><button class="btn btn-cream hint-btn" data-action="hint" aria-label="${st.activity !== "practice" && st.stage > 3 ? "힌트 · 5코인" : "힌트 · 무료"}">${assetIcon("hint_lamp")} ${st.activity !== "practice" && st.stage > 3 ? "힌트 · 5코인" : "힌트 · 무료"}</button><button class="btn btn-red serve-btn ${st.tutorialStep === 2 ? "is-tutorial-target" : ""} ${ready ? "ready" : ""}" data-action="serve" ${ready ? "" : "disabled"}>${st.activity === "practice" ? "완성! 서빙하기" : "주문 확인하기"}${assetIcon("service_bell")}</button></div></div>`;
 }
 function plateSvg(plate) {
   const uid = `plate-${++Game.uid}`;
@@ -1635,7 +1671,7 @@ function renderResult() {
     learned: [],
   };
   const next = Game.state.stage < 10 && r.stars > 0;
-  return `<div class="result-screen screen active"><div class="result-banner ${r.stars ? "" : "fail"}">${r.stars ? "영업 종료!" : "아깝다! 한 번 더?"}</div><div class="stars-row">${[1, 2, 3].map((i) => `<span class="result-star ${i <= r.stars ? "earned" : ""}" style="animation-delay:${(i - 1) * 0.3}s">★</span>`).join("")}</div><p class="star-caption">정확도 ${Math.round(r.accuracy)}% · 남은 시간 ${Math.round(r.remainRatio)}%<br>${r.stars ? `별 ${r.stars}개를 모았어요!` : "학습 카드를 보고 다시 도전해요."}</p><div class="score-card"><h3>완벽한 주문 ${r.perfect ?? 0}/${r.total}</h3><details><summary>점수와 보상 자세히 보기</summary><div class="score-grid"><div class="score-cell"><small>점수</small><strong>${r.score}</strong></div><div class="score-cell"><small>성공 주문</small><strong>${r.successes}/${r.total}</strong></div><div class="score-cell"><small>서빙 팁</small><strong>+${r.tips}코인</strong></div><div class="score-cell"><small>스테이지 보상</small><strong>+${r.stageCoins}코인</strong></div></div></details><div class="learned-strip">${r.learned
+  return `<div class="result-screen screen active"><div class="result-banner ${r.stars ? "" : "fail"}">${r.stars ? "영업 종료!" : "아깝다! 한 번 더?"}</div><div class="stars-row">${[1, 2, 3].map((i) => `<span class="result-star ${i <= r.stars ? "earned" : ""}" style="animation-delay:${(i - 1) * 0.3}s">${assetImage("clear_star")}</span>`).join("")}</div><p class="star-caption">정확도 ${Math.round(r.accuracy)}% · 남은 시간 ${Math.round(r.remainRatio)}%<br>${r.stars ? `별 ${r.stars}개를 모았어요!` : "학습 카드를 보고 다시 도전해요."}</p><div class="score-card"><h3>완벽한 주문 ${r.perfect ?? 0}/${r.total}</h3><details><summary>점수와 보상 자세히 보기</summary><div class="score-grid"><div class="score-cell"><small>점수</small><strong>${r.score}</strong></div><div class="score-cell"><small>성공 주문</small><strong>${r.successes}/${r.total}</strong></div><div class="score-cell"><small>서빙 팁</small><strong>+${r.tips}코인</strong></div><div class="score-cell"><small>스테이지 보상</small><strong>+${r.stageCoins}코인</strong></div></div></details><div class="learned-strip">${r.learned
     .slice(0, 6)
     .map(
       (id) =>
